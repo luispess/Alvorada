@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Publicly isolated non-PII game profile document owned by an authenticated player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Chosen character or player nickname shown inside Mundo Mágico.",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "archetype": {
+          "type": "string",
+          "description": "Hogwarts house or starting emblem selected by the player.",
+          "enum": [
+            "grifinoria",
+            "sonserina",
+            "corvinal",
+            "lufalufa",
+            "guardiao",
+            "alquimista",
+            "bardo",
+            "aventureiro"
+          ]
+        },
+        "realmName": {
+          "type": "string",
+          "description": "Assigned house common room or starting region.",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Primary authentication provider used to create the account.",
+          "enum": ["google", "password"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on initial profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "archetype",
+        "realmName",
+        "authProvider",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerPrivate": {
+      "title": "PlayerPrivate",
+      "description": "Strictly owner-only PII record separated from public profile data.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the parent user document.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address.",
+          "maxLength": 254
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the player email address is verified."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync."
+        }
+      },
+      "required": ["uid", "email", "emailVerified", "updatedAt"]
+    },
+    "PlayerGameState": {
+      "title": "PlayerGameState",
+      "description": "Saved 3D Hogwarts Hotel state for the owning player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "house": {
+          "type": "string",
+          "enum": ["grifinoria", "sonserina", "corvinal", "lufalufa"]
+        },
+        "coins": {
+          "type": "number"
+        },
+        "cupPoints": {
+          "type": "number"
+        },
+        "currentRoom": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "payload": {
+          "type": "object",
+          "description": "Bounded avatar look map, owned furniture IDs, placed room items, and completed quest IDs."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "house", "coins", "cupPoints", "currentRoom", "payload", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Non-PII game profile document for each authenticated player."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PlayerPrivate" },
+      "description": "Split private subcollection storing player PII (email)."
+    },
+    "/users/{userId}/gameState/{docId}": {
+      "schema": { "$ref": "#/entities/PlayerGameState" },
+      "description": "Owner-only 3D game progress snapshot."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Mundo Mágico",
+  "description": "Tela de inicialização com fade-in suave, login e cadastro do jogo Mundo Mágico.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

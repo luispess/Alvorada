@@ -1,0 +1,282 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isOwner(userId) && isVerified();
+    }
+
+    function isValidArchetype(value) {
+      return value is string
+        && value in [
+          'grifinoria',
+          'sonserina',
+          'corvinal',
+          'lufalufa',
+          'guardiao',
+          'alquimista',
+          'bardo',
+          'aventureiro'
+        ];
+    }
+
+    function isValidHouse(value) {
+      return value is string
+        && value in ['grifinoria', 'sonserina', 'corvinal', 'lufalufa'];
+    }
+
+    function isValidRoomId(value) {
+      return value is string
+        && value in [
+          'patio',
+          'salao_principal',
+          'torre_feiticos',
+          'biblioteca',
+          'masmorras',
+          'beco_diagonal',
+          'sala_comunal',
+          'quadribol'
+        ];
+    }
+
+    function isValidAuthProvider(value) {
+      return value is string
+        && value in ['google', 'password'];
+    }
+
+    function isValidPlayerProfile(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'archetype',
+          'realmName',
+          'authProvider',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'archetype',
+          'realmName',
+          'authProvider',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == expectedUid
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 32
+        && isValidArchetype(data.archetype)
+        && data.realmName is string
+        && data.realmName.size() >= 2
+        && data.realmName.size() <= 48
+        && isValidAuthProvider(data.authProvider)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerPrivate(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'emailVerified',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'emailVerified',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == expectedUid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.emailVerified is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameStatePayload(p) {
+      return p is map
+        && p.keys().hasOnly(['avatar', 'inventory', 'placedItems', 'completedQuests'])
+        && (!('avatar' in p) || (p.avatar is map && p.avatar.keys().size() <= 10))
+        && (!('inventory' in p) || (p.inventory is list && p.inventory.size() <= 60 && (p.inventory.size() == 0 || p.inventory[0] is string)))
+        && (!('placedItems' in p) || (p.placedItems is list && p.placedItems.size() <= 40 && (p.placedItems.size() == 0 || p.placedItems[0] is map)))
+        && (!('completedQuests' in p) || (p.completedQuests is list && p.completedQuests.size() <= 40 && (p.completedQuests.size() == 0 || p.completedQuests[0] is string)));
+    }
+
+    function isValidPlayerGameState(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid',
+          'house',
+          'coins',
+          'cupPoints',
+          'currentRoom',
+          'payload',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'house',
+          'coins',
+          'cupPoints',
+          'currentRoom',
+          'payload',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == expectedUid
+        && isValidHouse(data.house)
+        && data.coins is number
+        && data.coins >= 0
+        && data.coins <= 999999
+        && data.cupPoints is number
+        && data.cupPoints >= 0
+        && data.cupPoints <= 999999
+        && isValidRoomId(data.currentRoom)
+        && isValidGameStatePayload(data.payload)
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidPlayerProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidPlayerProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().authProvider == existing().authProvider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'archetype',
+          'realmName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      match /private/{docId} {
+        allow get: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isValidPlayerPrivate(incoming(), userId)
+          && incoming().email == request.auth.token.email
+          && incoming().emailVerified == request.auth.token.email_verified
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isValidPlayerPrivate(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().email == request.auth.token.email
+          && incoming().emailVerified == request.auth.token.email_verified
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'emailVerified',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info';
+      }
+
+      match /gameState/{docId} {
+        allow get: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'current'
+          && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'current'
+          && isValidPlayerGameState(incoming(), userId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'current'
+          && isValidPlayerGameState(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'house',
+            'coins',
+            'cupPoints',
+            'currentRoom',
+            'payload',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'current';
+      }
+    }
+  }
+}
