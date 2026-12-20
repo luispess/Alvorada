@@ -6,7 +6,7 @@ interface SplashScreenProps {
   onComplete: () => void;
 }
 
-const BACKDROP_SRC = '/src/assets/images/mundo_magico_crest_bg_1797736428362.jpg';
+const BACKDROP_SRC = '/src/assets/images/hogwarts_splash_wide_1797737803453.jpg';
 const AUTO_ADVANCE_MS = 2800;
 const EXIT_FADE_MS = 450;
 

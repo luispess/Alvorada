@@ -1,27 +1,13 @@
 import {FormEvent, useState} from 'react';
-import {
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  updateProfile,
-  User,
-} from 'firebase/auth';
+import {signInWithPopup} from 'firebase/auth';
 import {
   AlertCircle,
-  CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
   Sparkles,
 } from 'lucide-react';
-import {
-  auth,
-  FIREBASE_PROJECT_ID,
-  googleProvider,
-  translateAuthError,
-} from '../lib/firebase';
+import {auth, googleProvider, translateAuthError} from '../lib/firebase';
 import {
   DISPLAY_NAME_MAX_LENGTH,
   evaluatePasswordStrength,
@@ -32,22 +18,24 @@ import {
   validateEmail,
   validatePassword,
 } from '../lib/validation';
-import {ensurePlayerProfile} from '../services/playerService';
+import {
+  AuthResponse,
+  loginWithNeon,
+  registerWithNeon,
+  syncGoogleWithNeon,
+} from '../services/apiClient';
 import {BrandCrest} from './BrandCrest';
 
 type AuthMode = 'login' | 'register';
 
 interface AuthScreenProps {
+  dbConfigured: boolean;
   onReplaySplash: () => void;
-  onAuthenticated: (
-    user: User,
-    preferred?: {displayName?: string; archetype?: HouseId},
-    justRegistered?: boolean,
-  ) => Promise<void>;
+  onNeonAuthenticated: (res: AuthResponse) => void;
   onGuestPlay: (name: string, house: HouseId) => void;
 }
 
-const AUTH_ART_SRC = '/src/assets/images/mundo_magico_backdrop_1797736428343.jpg';
+const AUTH_ART_SRC = '/src/assets/images/hogwarts_splash_wide_1797737803453.jpg';
 
 function GoogleMark() {
   return (
@@ -73,12 +61,16 @@ function GoogleMark() {
 }
 
 /**
- * Always-horizontal 2-column Login & Registration screen sized for both
- * desktop monitors and landscape mobile screens.
+ * Always-horizontal 2-column Login & Registration screen connected to
+ * Neon PostgreSQL (via /api/auth/*) with Google Sign-In and instant play.
  */
-export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthScreenProps) {
+export function AuthScreen({
+  dbConfigured,
+  onReplaySplash,
+  onNeonAuthenticated,
+  onGuestPlay,
+}: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>('login');
-  const [showReset, setShowReset] = useState(false);
 
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -89,65 +81,44 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [showEmailProviderHint, setShowEmailProviderHint] = useState(false);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [artFailed, setArtFailed] = useState(false);
 
   const passwordStrength = evaluatePasswordStrength(password);
 
-  const resetFeedback = () => {
-    setErrorMessage(null);
-    setSuccessMessage(null);
-    setShowEmailProviderHint(false);
-  };
-
   const handleModeChange = (nextMode: AuthMode) => {
     setMode(nextMode);
-    setShowReset(false);
-    resetFeedback();
+    setErrorMessage(null);
   };
 
   const handleGoogleSignIn = async () => {
-    resetFeedback();
+    setErrorMessage(null);
     setIsGoogleLoading(true);
     try {
       const credential = await signInWithPopup(auth, googleProvider);
-      await ensurePlayerProfile(credential.user, {archetype: house});
-      await onAuthenticated(credential.user, {archetype: house});
+      if (dbConfigured) {
+        const idToken = await credential.user.getIdToken();
+        const res = await syncGoogleWithNeon(idToken, house);
+        onNeonAuthenticated(res);
+      } else {
+        const name = sanitizeDisplayName(credential.user.displayName ?? '') || 'Potter';
+        onGuestPlay(name, house);
+      }
     } catch (error) {
-      const translated = translateAuthError(error);
-      setErrorMessage(translated.message);
+      if (error instanceof Error && !('code' in error && String(error.code).startsWith('auth/'))) {
+        setErrorMessage(error.message);
+      } else {
+        const translated = translateAuthError(error);
+        setErrorMessage(translated.message);
+      }
     } finally {
       setIsGoogleLoading(false);
     }
   };
 
-  const handlePasswordReset = async (event: FormEvent) => {
-    event.preventDefault();
-    resetFeedback();
-    const emailErr = validateEmail(email);
-    if (emailErr) {
-      setErrorMessage(emailErr);
-      return;
-    }
-    setIsSubmitting(true);
-    try {
-      await sendPasswordResetEmail(auth, email.trim());
-      setSuccessMessage('Enviamos o link de recuperação para o seu e-mail.');
-    } catch (error) {
-      const translated = translateAuthError(error);
-      setErrorMessage(translated.message);
-      setShowEmailProviderHint(Boolean(translated.isOperationNotAllowed));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   const handleLoginSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    resetFeedback();
+    setErrorMessage(null);
     const emailErr = validateEmail(email);
     if (emailErr) {
       setErrorMessage(emailErr);
@@ -160,12 +131,10 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
     }
     setIsSubmitting(true);
     try {
-      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-      await onAuthenticated(credential.user);
+      const res = await loginWithNeon({email: email.trim(), password});
+      onNeonAuthenticated(res);
     } catch (error) {
-      const translated = translateAuthError(error);
-      setErrorMessage(translated.message);
-      setShowEmailProviderHint(Boolean(translated.isOperationNotAllowed));
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao entrar.');
     } finally {
       setIsSubmitting(false);
     }
@@ -173,7 +142,7 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
 
   const handleRegisterSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    resetFeedback();
+    setErrorMessage(null);
     const nameErr = validateDisplayName(displayName);
     if (nameErr) {
       setErrorMessage(nameErr);
@@ -193,25 +162,17 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
       setErrorMessage('As senhas digitadas não coincidem.');
       return;
     }
-    const cleanedName = sanitizeDisplayName(displayName);
     setIsSubmitting(true);
     try {
-      const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      await updateProfile(credential.user, {displayName: cleanedName});
-      try {
-        await sendEmailVerification(credential.user);
-      } catch (verifyError) {
-        console.error('Erro ao enviar verificação:', verifyError);
-      }
-      await onAuthenticated(
-        credential.user,
-        {displayName: cleanedName, archetype: house},
-        true,
-      );
+      const res = await registerWithNeon({
+        displayName: sanitizeDisplayName(displayName),
+        email: email.trim(),
+        password,
+        house,
+      });
+      onNeonAuthenticated(res);
     } catch (error) {
-      const translated = translateAuthError(error);
-      setErrorMessage(translated.message);
-      setShowEmailProviderHint(Boolean(translated.isOperationNotAllowed));
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao cadastrar.');
     } finally {
       setIsSubmitting(false);
     }
@@ -220,13 +181,13 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
   const isBusy = isSubmitting || isGoogleLoading;
 
   return (
-    <div className="animate-screen-enter h-screen w-full overflow-hidden bg-[#0B1220] grid grid-cols-[0.78fr_1.22fr] sm:grid-cols-[0.95fr_1.05fr] lg:grid-cols-[1.08fr_1fr] items-stretch">
+    <div className="animate-screen-enter h-screen w-full overflow-hidden bg-[#0B1220] grid grid-cols-[0.8fr_1.2fr] sm:grid-cols-[0.98fr_1.02fr] lg:grid-cols-[1.1fr_1fr] items-stretch">
       {/* Left Horizontal Artwork Showcase */}
       <aside className="relative flex flex-col justify-between overflow-hidden bg-[#0F182A]">
         {!artFailed ? (
           <img
             src={AUTH_ART_SRC}
-            alt="Castelo de Mundo Mágico iluminado ao entardecer"
+            alt="Castelo de Mundo Mágico sob o luar"
             referrerPolicy="no-referrer"
             onError={() => setArtFailed(true)}
             className="absolute inset-0 w-full h-full object-cover object-center"
@@ -240,7 +201,7 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
 
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#0B1220] via-[#0B1220]/45 to-[#0B1220]/25"
+          className="absolute inset-0 bg-gradient-to-t from-[#0B1220] via-[#0B1220]/35 to-[#0B1220]/25"
         />
 
         <div className="relative z-10 p-4 sm:p-7 flex items-center gap-2.5 sm:gap-3">
@@ -254,139 +215,89 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
           <h2 className="font-display text-lg sm:text-2xl lg:text-4xl font-semibold leading-tight tracking-wide text-[#F3F0E8] text-balance">
             Seu castelo 3D espera por você
           </h2>
-          <p className="mt-1.5 sm:mt-3 text-[11px] sm:text-sm leading-relaxed text-[#D8DFEB] hidden sm:block max-w-md">
-            Explore o Pátio, o Salão Principal, as Masmorras, o Beco Diagonal e o Campo de
-            Quadribol no estilo clássico de hotel social.
+          <p className="mt-1.5 sm:mt-3 text-[11px] sm:text-sm leading-relaxed text-[#E2E8F2] hidden sm:block max-w-md">
+            Texturas pintadas à mão, oito salas interativas, quatro casas e sua Sala Comunal
+            personalizável com progresso salvo no Neon PostgreSQL.
           </p>
-          <div className="mt-2 sm:mt-4 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs text-[#C2CCDD]">
+          <div className="mt-2 sm:mt-4 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs text-[#C7D2E4]">
             <span>8 salas em 3D</span>
             <span aria-hidden="true">·</span>
             <span>4 casas</span>
             <span aria-hidden="true">·</span>
-            <span>Decoração livre</span>
+            <span>Modo horizontal</span>
           </div>
         </div>
       </aside>
 
-      {/* Right Horizontal Authentication Panel */}
+      {/* Right Horizontal Auth Column */}
       <main className="relative flex flex-col justify-between bg-[#0B1220] min-h-0 overflow-y-auto">
         <div className="flex-1 flex items-center justify-center px-4 py-3 sm:px-8 sm:py-5">
           <div className="w-full max-w-[430px]">
-            <header className="mb-3 sm:mb-4">
-              <div className="flex items-center justify-between gap-3">
-                <h1 className="font-display text-lg sm:text-2xl font-semibold tracking-wide text-[#F3F0E8] whitespace-nowrap">
-                  {showReset
-                    ? 'Recuperar acesso'
-                    : mode === 'login'
-                      ? 'Entrar no castelo'
-                      : 'Criar bruxo(a)'}
-                </h1>
-                <button
-                  type="button"
-                  onClick={onReplaySplash}
-                  className="text-[11px] font-medium text-[#9EACC2] hover:text-[#D4A853] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Rever abertura
-                </button>
-              </div>
+            <header className="mb-3 sm:mb-4 flex items-center justify-between gap-3">
+              <h1 className="font-display text-lg sm:text-2xl font-semibold tracking-wide text-[#F3F0E8] whitespace-nowrap">
+                {mode === 'login' ? 'Entrar no castelo' : 'Criar bruxo(a)'}
+              </h1>
+              <button
+                type="button"
+                onClick={onReplaySplash}
+                className="text-[11px] font-medium text-[#9EACC2] hover:text-[#D4A853] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Rever abertura
+              </button>
             </header>
 
-            {/* Segmented Mode Tabs */}
-            {!showReset && (
-              <div
-                role="tablist"
-                aria-label="Modo de acesso"
-                className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#111A2C] mb-3"
+            <div
+              role="tablist"
+              aria-label="Modo de acesso"
+              className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#111A2C] mb-3"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
+                onClick={() => handleModeChange('login')}
+                className={`py-1.5 px-3 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-[#1D3566] text-[#F3F0E8]'
+                    : 'text-[#9EACC2] hover:text-[#F3F0E8]'
+                }`}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'login'}
-                  onClick={() => handleModeChange('login')}
-                  className={`py-1.5 px-3 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    mode === 'login'
-                      ? 'bg-[#1D3566] text-[#F3F0E8]'
-                      : 'text-[#9EACC2] hover:text-[#F3F0E8]'
-                  }`}
-                >
-                  Entrar
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'register'}
-                  onClick={() => handleModeChange('register')}
-                  className={`py-1.5 px-3 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    mode === 'register'
-                      ? 'bg-[#1D3566] text-[#F3F0E8]'
-                      : 'text-[#9EACC2] hover:text-[#F3F0E8]'
-                  }`}
-                >
-                  Criar conta
-                </button>
+                Entrar
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'register'}
+                onClick={() => handleModeChange('register')}
+                className={`py-1.5 px-3 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'register'
+                    ? 'bg-[#1D3566] text-[#F3F0E8]'
+                    : 'text-[#9EACC2] hover:text-[#F3F0E8]'
+                }`}
+              >
+                Criar conta
+              </button>
+            </div>
+
+            {!dbConfigured && (
+              <div className="mb-2.5 rounded-lg bg-[#192338] border border-[#D4A853]/35 px-3 py-2 text-[11px] text-[#E9D7AA] leading-snug">
+                Defina <strong>DATABASE_URL</strong> em <strong>Settings → Secrets</strong> para
+                ativar o salvamento na nuvem no Neon PostgreSQL. Enquanto isso, você pode entrar com{' '}
+                <strong>Jogar agora</strong>.
               </div>
             )}
 
-            {/* Feedback Messages */}
             {errorMessage && (
               <div
                 role="alert"
-                className="animate-notice-enter mb-2.5 rounded-lg bg-[#2A171C] border border-[#E07A7A]/35 px-3 py-2 text-xs text-[#F8D3D3]"
+                className="animate-notice-enter mb-2.5 rounded-lg bg-[#2A171C] border border-[#E07A7A]/35 px-3 py-2 text-xs text-[#F8D3D3] flex items-start gap-2"
               >
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="w-3.5 h-3.5 text-[#E07A7A] shrink-0 mt-0.5" aria-hidden="true" />
-                  <p className="leading-snug">{errorMessage}</p>
-                </div>
-                {showEmailProviderHint && (
-                  <p className="mt-1.5 pl-5 text-[11px] text-[#E9BFC0]">
-                    Ative E-mail/senha em <strong>Authentication → Sign-in method</strong> no
-                    projeto <strong>{FIREBASE_PROJECT_ID}</strong>.
-                  </p>
-                )}
+                <AlertCircle className="w-3.5 h-3.5 text-[#E07A7A] shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="leading-snug">{errorMessage}</p>
               </div>
             )}
 
-            {successMessage && (
-              <div
-                role="status"
-                className="animate-notice-enter mb-2.5 rounded-lg bg-[#132920] border border-[#5AB88B]/35 px-3 py-2 text-xs text-[#CDEEE0] flex items-start gap-2"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#5AB88B] shrink-0 mt-0.5" aria-hidden="true" />
-                <p>{successMessage}</p>
-              </div>
-            )}
-
-            {/* Forms */}
-            {showReset ? (
-              <form onSubmit={handlePasswordReset} className="space-y-2.5" noValidate>
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Seu e-mail"
-                  className="w-full h-10 px-3 rounded-lg bg-[#111A2C] border border-[#94A3B8]/20 text-[#F3F0E8] placeholder:text-[#6E7F99] text-xs sm:text-sm focus:border-[#D4A853] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={isBusy}
-                  className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[#D4A853] text-[#0B1220] text-xs sm:text-sm font-semibold hover:bg-[#E2BC6D] transition-colors disabled:opacity-60 cursor-pointer"
-                >
-                  {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  Enviar link
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowReset(false);
-                    resetFeedback();
-                  }}
-                  className="w-full py-1 text-xs text-[#B2BDD0] hover:text-[#F3F0E8] cursor-pointer"
-                >
-                  Voltar
-                </button>
-              </form>
-            ) : mode === 'login' ? (
+            {mode === 'login' ? (
               <form onSubmit={handleLoginSubmit} className="space-y-2.5" noValidate>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
@@ -404,21 +315,9 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
                     />
                   </div>
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="login-password" className="text-[11px] font-medium text-[#D8DFEB]">
-                        Senha
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowReset(true);
-                          resetFeedback();
-                        }}
-                        className="text-[10px] text-[#D4A853] hover:text-[#E2BC6D] cursor-pointer"
-                      >
-                        Esqueci
-                      </button>
-                    </div>
+                    <label htmlFor="login-password" className="block text-[11px] font-medium text-[#D8DFEB] mb-1">
+                      Senha
+                    </label>
                     <div className="relative">
                       <input
                         id="login-password"
@@ -516,7 +415,6 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
                   </span>
                 </div>
 
-                {/* Horizontal 4-House Selector */}
                 <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Escolha sua casa">
                   {HOUSE_OPTIONS.map((item) => {
                     const selected = house === item.id;
@@ -550,47 +448,37 @@ export function AuthScreen({onReplaySplash, onAuthenticated, onGuestPlay}: AuthS
               </form>
             )}
 
-            {/* Quick Social + Instant Guest Entry */}
-            {!showReset && (
-              <>
-                <div className="my-2.5 flex items-center gap-2.5">
-                  <div className="h-px flex-1 bg-[#94A3B8]/18" aria-hidden="true" />
-                  <span className="text-[11px] text-[#8FA0BA]">ou</span>
-                  <div className="h-px flex-1 bg-[#94A3B8]/18" aria-hidden="true" />
-                </div>
+            <div className="my-2.5 flex items-center gap-2.5">
+              <div className="h-px flex-1 bg-[#94A3B8]/18" aria-hidden="true" />
+              <span className="text-[11px] text-[#8FA0BA]">ou</span>
+              <div className="h-px flex-1 bg-[#94A3B8]/18" aria-hidden="true" />
+            </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={handleGoogleSignIn}
-                    className="h-9 sm:h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[#141F35] border border-[#94A3B8]/25 text-[#F3F0E8] text-xs font-medium hover:bg-[#1B2945] transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                  >
-                    {isGoogleLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4A853]" aria-hidden="true" />
-                    ) : (
-                      <GoogleMark />
-                    )}
-                    Google
-                  </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handleGoogleSignIn}
+                className="h-9 sm:h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[#141F35] border border-[#94A3B8]/25 text-[#F3F0E8] text-xs font-medium hover:bg-[#1B2945] transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                {isGoogleLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4A853]" aria-hidden="true" />
+                ) : (
+                  <GoogleMark />
+                )}
+                Google
+              </button>
 
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() =>
-                      onGuestPlay(
-                        sanitizeDisplayName(displayName) || 'Potter',
-                        house,
-                      )
-                    }
-                    className="h-9 sm:h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#193366] border border-[#4B79CC]/45 text-[#EAF1FF] text-xs font-medium hover:bg-[#234382] transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-[#E8C163]" aria-hidden="true" />
-                    Jogar agora
-                  </button>
-                </div>
-              </>
-            )}
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onGuestPlay(sanitizeDisplayName(displayName) || 'Potter', house)}
+                className="h-9 sm:h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#193366] border border-[#4B79CC]/45 text-[#EAF1FF] text-xs font-medium hover:bg-[#234382] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#E8C163]" aria-hidden="true" />
+                Jogar agora
+              </button>
+            </div>
           </div>
         </div>
       </main>

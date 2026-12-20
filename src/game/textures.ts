@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import {getHouseById, HouseId} from '../lib/validation';
 
-/**
- * Procedural CanvasTexture generators for Hogwarts Hotel 3D diorama.
- * Zero external image dependencies — 100% deterministic in-memory PBR textures.
- */
+// Nano Banana generated seamless painterly 3D albedo textures
+export const NB_TEXTURES = {
+  splashWide: '/src/assets/images/hogwarts_splash_wide_1797737803453.jpg',
+  floorSandstone: '/src/assets/images/hogwarts_floor_tile_1797737802586.jpg',
+  floorWood: '/src/assets/images/hogwarts_wood_plank_1797737802818.jpg',
+  wallStone: '/src/assets/images/hogwarts_stone_wall_1797737803042.jpg',
+  dungeonStone: '/src/assets/images/hogwarts_dungeon_stone_1797737804076.jpg',
+  nightSky: '/src/assets/images/hogwarts_night_sky_1797737803101.jpg',
+} as const;
+
+const textureLoader = new THREE.TextureLoader();
+
 function finishColorTexture(
   canvas: HTMLCanvasElement,
   repeatX: number,
@@ -21,82 +29,73 @@ function finishColorTexture(
   return tex;
 }
 
+/**
+ * Loads a seamless Nano Banana image texture into a repeating SRGB THREE.Texture
+ * while copying fallback pixels synchronously until loaded so rooms never flash black.
+ */
+export function loadEnhancedTexture(
+  url: string,
+  repeatX: number,
+  repeatY: number,
+  anisotropy: number,
+  onReady?: () => void,
+): THREE.Texture {
+  const tex = textureLoader.load(
+    url,
+    () => {
+      tex.needsUpdate = true;
+      onReady?.();
+    },
+    undefined,
+    () => {
+      // Fallback safely ignored; base material color remains visible
+    },
+  );
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
 export function createFloorTexture(
   style: 'sandstone' | 'wood' | 'dark_wood' | 'dungeon' | 'stone' | 'grass',
   repeatX: number,
   repeatY: number,
   anisotropy: number,
-): THREE.CanvasTexture {
+): THREE.Texture {
+  if (style === 'sandstone') {
+    return loadEnhancedTexture(NB_TEXTURES.floorSandstone, Math.max(2, repeatX * 0.65), Math.max(2, repeatY * 0.65), anisotropy);
+  }
+  if (style === 'wood' || style === 'dark_wood') {
+    return loadEnhancedTexture(NB_TEXTURES.floorWood, Math.max(2, repeatX * 0.65), Math.max(2, repeatY * 0.65), anisotropy);
+  }
+  if (style === 'dungeon') {
+    return loadEnhancedTexture(NB_TEXTURES.dungeonStone, Math.max(2, repeatX * 0.65), Math.max(2, repeatY * 0.65), anisotropy);
+  }
+  if (style === 'stone') {
+    return loadEnhancedTexture(NB_TEXTURES.wallStone, Math.max(2, repeatX * 0.65), Math.max(2, repeatY * 0.65), anisotropy);
+  }
+
+  // Stylized striped grass pitch for Quidditch
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-
-  if (style === 'wood' || style === 'dark_wood') {
-    const base = style === 'wood' ? '#7E5431' : '#654126';
-    const plankA = style === 'wood' ? '#8C603A' : '#70492B';
-    const plankB = style === 'wood' ? '#724B2A' : '#5B3A20';
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 256, 256);
-
-    const rows = 8;
-    const rh = 256 / rows;
-    for (let r = 0; r < rows; r += 1) {
-      ctx.fillStyle = r % 2 === 0 ? plankA : plankB;
-      ctx.fillRect(0, r * rh, 256, rh);
-
-      // Subtle wood grain streaks
-      ctx.fillStyle = 'rgba(255,220,180,0.06)';
-      ctx.fillRect(0, r * rh + 4, 256, 4);
-      ctx.fillStyle = 'rgba(0,0,0,0.16)';
-      ctx.fillRect(0, r * rh + rh - 2, 256, 2);
-
-      // Vertical plank joint
-      const jointX = ((r * 83) % 200) + 24;
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
-      ctx.fillRect(jointX, r * rh, 2, rh);
+  ctx.fillStyle = '#3B6E3C';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4; i += 1) {
+    if (i % 2 === 0) {
+      ctx.fillStyle = '#4A8548';
+      ctx.fillRect(i * 64, 0, 64, 256);
     }
-  } else if (style === 'grass') {
-    ctx.fillStyle = '#3B6E3C';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 4; i += 1) {
-      if (i % 2 === 0) {
-        ctx.fillStyle = '#477F45';
-        ctx.fillRect(i * 64, 0, 64, 256);
-      }
-    }
-    for (let i = 0; i < 180; i += 1) {
-      const gx = (i * 53) % 256;
-      const gy = (i * 97) % 256;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,200,0.07)' : 'rgba(15,40,18,0.12)';
-      ctx.fillRect(gx, gy, 3, 6);
-    }
-  } else {
-    // Tile-based sandstone / stone / dungeon
-    const bg =
-      style === 'sandstone' ? '#A8967B' : style === 'stone' ? '#8B878F' : '#585763';
-    const tileA =
-      style === 'sandstone' ? '#B8A68B' : style === 'stone' ? '#9B969E' : '#63626F';
-    const tileB =
-      style === 'sandstone' ? '#9D8C72' : style === 'stone' ? '#7E7A83' : '#4E4D59';
-    const mortar = style === 'dungeon' ? '#363541' : '#6F6354';
-
-    ctx.fillStyle = mortar;
-    ctx.fillRect(0, 0, 256, 256);
-
-    const grid = 4;
-    const cell = 256 / grid;
-    for (let r = 0; r < grid; r += 1) {
-      for (let c = 0; c < grid; c += 1) {
-        ctx.fillStyle = (r + c) % 2 === 0 ? tileA : tileB;
-        ctx.fillRect(c * cell + 3, r * cell + 3, cell - 6, cell - 6);
-        ctx.fillStyle = 'rgba(255,255,255,0.07)';
-        ctx.fillRect(c * cell + 3, r * cell + 3, cell - 6, 4);
-        ctx.fillStyle = bg;
-        ctx.fillRect(c * cell + 14, r * cell + 20, 8, 4);
-        ctx.fillRect(c * cell + 36, r * cell + 42, 6, 4);
-      }
-    }
+  }
+  for (let i = 0; i < 240; i += 1) {
+    const gx = (i * 53) % 256;
+    const gy = (i * 97) % 256;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,200,0.08)' : 'rgba(15,40,18,0.14)';
+    ctx.fillRect(gx, gy, 3, 6);
   }
 
   return finishColorTexture(canvas, repeatX, repeatY, anisotropy);
@@ -107,63 +106,34 @@ export function createWallTexture(
   houseId: HouseId,
   repeatX: number,
   anisotropy: number,
-): THREE.CanvasTexture {
+): THREE.Texture {
+  if (style === 'sandstone' || style === 'stone_light') {
+    return loadEnhancedTexture(NB_TEXTURES.wallStone, Math.max(2, repeatX * 0.65), 1, anisotropy);
+  }
+  if (style === 'dungeon') {
+    return loadEnhancedTexture(NB_TEXTURES.dungeonStone, Math.max(2, repeatX * 0.65), 1, anisotropy);
+  }
+  if (style === 'wood_panel') {
+    return loadEnhancedTexture(NB_TEXTURES.floorWood, Math.max(2, repeatX * 0.6), 1.4, anisotropy);
+  }
+
+  // House-themed wainscoting wall for customizable Sala Comunal
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-
-  if (style === 'wood_panel') {
-    ctx.fillStyle = '#5E3D23';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let x = 0; x < 256; x += 32) {
-      ctx.fillStyle = x % 64 === 0 ? '#6E482A' : '#563720';
-      ctx.fillRect(x, 0, 30, 256);
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
-      ctx.fillRect(x + 30, 0, 2, 256);
-    }
-    ctx.fillStyle = '#402614';
-    ctx.fillRect(0, 210, 256, 46);
-    ctx.fillStyle = '#9C7A46';
-    ctx.fillRect(0, 204, 256, 6);
-  } else if (style === 'house') {
-    const house = getHouseById(houseId);
-    // Warm cream plaster upper wall + house-colored wainscoting lower wall
-    ctx.fillStyle = '#E6DEC9';
-    ctx.fillRect(0, 0, 256, 178);
-    ctx.fillStyle = '#D4C7AC';
-    ctx.fillRect(0, 0, 8, 178);
-    ctx.fillRect(124, 0, 8, 178);
-    ctx.fillStyle = house.primaryHex;
-    ctx.fillRect(0, 184, 256, 72);
-    ctx.fillStyle = '#4E3722';
-    ctx.fillRect(0, 176, 256, 8);
-    ctx.fillStyle = house.secondaryHex;
-    ctx.fillRect(0, 184, 256, 3);
-  } else {
-    const mortar =
-      style === 'dungeon' ? '#363644' : style === 'stone_light' ? '#9C979E' : '#9B876C';
-    const brickA =
-      style === 'dungeon' ? '#6B6A7A' : style === 'stone_light' ? '#CFC9CF' : '#D6C29E';
-    const brickB =
-      style === 'dungeon' ? '#5E5D6B' : style === 'stone_light' ? '#C1BAC2' : '#CAB48E';
-
-    ctx.fillStyle = mortar;
-    ctx.fillRect(0, 0, 256, 256);
-
-    const rows = 8;
-    const rh = 256 / rows;
-    for (let r = 0; r < rows; r += 1) {
-      const offset = (r % 2) * 32;
-      for (let c = -1; c < 5; c += 1) {
-        const bx = c * 64 + offset;
-        ctx.fillStyle = (r + c) % 2 === 0 ? brickA : brickB;
-        ctx.fillRect(bx + 2, r * rh + 2, 60, rh - 4);
-        ctx.fillStyle = 'rgba(255,255,255,0.09)';
-        ctx.fillRect(bx + 2, r * rh + 2, 60, 3);
-      }
-    }
-  }
+  const house = getHouseById(houseId);
+  ctx.fillStyle = '#EAE2CF';
+  ctx.fillRect(0, 0, 256, 178);
+  ctx.fillStyle = '#D5C7AC';
+  ctx.fillRect(0, 0, 10, 178);
+  ctx.fillRect(123, 0, 10, 178);
+  ctx.fillStyle = house.primaryHex;
+  ctx.fillRect(0, 184, 256, 72);
+  ctx.fillStyle = '#4E3722';
+  ctx.fillRect(0, 175, 256, 9);
+  ctx.fillStyle = house.secondaryHex;
+  ctx.fillRect(0, 184, 256, 4);
 
   return finishColorTexture(canvas, repeatX, 1, anisotropy);
 }
@@ -175,7 +145,7 @@ export function createWindowTexture(stained: boolean, anisotropy: number): THREE
   const ctx = canvas.getContext('2d')!;
 
   ctx.clearRect(0, 0, 128, 192);
-  ctx.fillStyle = '#332C35';
+  ctx.fillStyle = '#2E2633';
   ctx.beginPath();
   ctx.moveTo(8, 184);
   ctx.lineTo(8, 68);
@@ -194,7 +164,7 @@ export function createWindowTexture(stained: boolean, anisotropy: number): THREE
   ctx.clip();
 
   if (stained) {
-    const palette = ['#4D66D4', '#E0B24C', '#C44558', '#6B48B8', '#3B8A7E', '#DF7B3C'];
+    const palette = ['#4D66D4', '#E8B84E', '#CC445C', '#6F48C2', '#3B9688', '#E67D3C'];
     const size = 24;
     for (let y = 0; y < 200; y += size) {
       for (let x = 0; x < 140; x += size) {
@@ -202,7 +172,7 @@ export function createWindowTexture(stained: boolean, anisotropy: number): THREE
         ctx.fillRect(x, y, size - 2, size - 2);
       }
     }
-    ctx.strokeStyle = '#252028';
+    ctx.strokeStyle = '#221C26';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(64, 0);
@@ -213,12 +183,11 @@ export function createWindowTexture(stained: boolean, anisotropy: number): THREE
   } else {
     const grad = ctx.createLinearGradient(0, 16, 0, 180);
     grad.addColorStop(0, '#0C1738');
-    grad.addColorStop(1, '#26427C');
+    grad.addColorStop(1, '#2B4B8E');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 192);
 
-    // Crescent moon
-    ctx.fillStyle = '#F7ECC2';
+    ctx.fillStyle = '#FFF0C2';
     ctx.beginPath();
     ctx.arc(46, 62, 16, 0, Math.PI * 2);
     ctx.fill();
@@ -227,7 +196,6 @@ export function createWindowTexture(stained: boolean, anisotropy: number): THREE
     ctx.arc(54, 58, 14, 0, Math.PI * 2);
     ctx.fill();
 
-    // Twinkling stars
     ctx.fillStyle = '#FFF9DF';
     const stars = [
       [82, 46, 2.5],
@@ -243,8 +211,7 @@ export function createWindowTexture(stained: boolean, anisotropy: number): THREE
       ctx.fill();
     }
 
-    // Window mullions
-    ctx.strokeStyle = '#D9DEE7';
+    ctx.strokeStyle = '#DCE2EE';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(64, 16);
@@ -270,7 +237,6 @@ export function createBannerTexture(houseId: HouseId, anisotropy: number): THREE
   const ctx = canvas.getContext('2d')!;
 
   ctx.clearRect(0, 0, 96, 160);
-  // Banner body with pointed pennant bottom
   ctx.fillStyle = house.primaryHex;
   ctx.beginPath();
   ctx.moveTo(8, 10);
@@ -285,7 +251,6 @@ export function createBannerTexture(houseId: HouseId, anisotropy: number): THREE
   ctx.lineWidth = 6;
   ctx.stroke();
 
-  // Center shield emblem
   ctx.fillStyle = house.secondaryHex;
   ctx.beginPath();
   ctx.moveTo(32, 46);

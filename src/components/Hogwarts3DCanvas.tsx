@@ -157,7 +157,7 @@ export function Hogwarts3DCanvas({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.18;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -169,19 +169,26 @@ export function Hogwarts3DCanvas({
     const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0F1530');
-    scene.fog = new THREE.Fog('#0F1530', 22, 48);
+    scene.background = new THREE.Color('#0E1530');
+    scene.fog = new THREE.Fog('#0E1530', 26, 56);
+
+    // Panoramic Nano Banana starry night sky background
+    const skyLoader = new THREE.TextureLoader();
+    skyLoader.load('/src/assets/images/hogwarts_night_sky_1797737803101.jpg', (skyTex) => {
+      skyTex.colorSpace = THREE.SRGBColorSpace;
+      scene.background = skyTex;
+    });
 
     // Studio reflection environment (critical for metallic brass, armor & potions)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
 
-    // Orthographic isometric diorama camera
+    // Orthographic isometric diorama camera optimized for horizontal landscape
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     const aspect = width / height;
-    const frustumSize = 11.2;
+    const frustumSize = 10.6;
     const camera = new THREE.OrthographicCamera(
       (-frustumSize * aspect) / 2,
       (frustumSize * aspect) / 2,
@@ -190,14 +197,14 @@ export function Hogwarts3DCanvas({
       0.1,
       100,
     );
-    camera.position.set(14, 12.6, 14);
-    camera.lookAt(0, 0.7, 0);
+    camera.position.set(14.5, 12.2, 14.5);
+    camera.lookAt(0, 0.75, 0);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
-    controls.target.set(0, 0.7, 0);
+    controls.target.set(0, 0.75, 0);
     controls.minZoom = 0.72;
     controls.maxZoom = 1.95;
     // Clamp orbit so the two Habbo cutaway walls always frame cleanly
@@ -208,10 +215,10 @@ export function Hogwarts3DCanvas({
     controls.update();
 
     // Balanced warm/cool 3-point lighting rig
-    const hemiLight = new THREE.HemisphereLight('#8CA4E0', '#2E2634', 0.85);
+    const hemiLight = new THREE.HemisphereLight('#9AB2EE', '#312636', 0.96);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#FFE4B5', 1.45);
+    const keyLight = new THREE.DirectionalLight('#FFE4B5', 1.55);
     keyLight.position.set(10, 18, 9);
     keyLight.castShadow = !isSoftwareGl;
     if (!isSoftwareGl) {
@@ -228,11 +235,11 @@ export function Hogwarts3DCanvas({
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#7B9BE8', 0.55);
+    const rimLight = new THREE.DirectionalLight('#80A4F0', 0.68);
     rimLight.position.set(-10, 8, -10);
     scene.add(rimLight);
 
-    const warmFill = new THREE.PointLight('#FFAE52', 1.6, 16, 1.4);
+    const warmFill = new THREE.PointLight('#FFB359', 2.0, 18, 1.35);
     warmFill.position.set(0, 3.8, 0);
     scene.add(warmFill);
 
@@ -361,7 +368,6 @@ export function Hogwarts3DCanvas({
       obstacles = [];
       floorMesh = null;
 
-      scene.background = new THREE.Color(def.bgHex);
       if (scene.fog instanceof THREE.Fog) {
         scene.fog.color.set(def.bgHex);
       }
@@ -377,10 +383,17 @@ export function Hogwarts3DCanvas({
         maxAnisotropy,
       );
       const slabGeo = new THREE.BoxGeometry(w, 0.42, d);
+      const floorTint =
+        def.floorStyle === 'dark_wood'
+          ? 0xba9478
+          : def.floorStyle === 'stone'
+            ? 0xbcb7c4
+            : 0xffffff;
       const topMat = new THREE.MeshStandardMaterial({
         map: floorTex,
-        roughness: def.floorStyle === 'grass' ? 0.94 : 0.78,
-        metalness: 0.04,
+        color: floorTint,
+        roughness: def.floorStyle === 'grass' ? 0.92 : def.floorStyle === 'wood' ? 0.62 : 0.78,
+        metalness: def.floorStyle === 'dungeon' ? 0.1 : 0.04,
       });
       const sideColor =
         def.floorStyle === 'wood' || def.floorStyle === 'dark_wood'

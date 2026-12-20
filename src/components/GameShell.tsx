@@ -1,5 +1,4 @@
 import {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
-import {User} from 'firebase/auth';
 import {
   Backpack,
   BookOpen,
@@ -42,14 +41,16 @@ import {
   RoomPortal,
   RoomProp,
 } from '../game/types';
-import {saveGameState} from '../services/gameSaveService';
+import {saveGameToNeon} from '../services/apiClient';
+import {writeLocalGameSave} from '../services/gameSaveService';
 import {Hogwarts3DCanvas} from './Hogwarts3DCanvas';
 
 type OpenPanel = null | 'mapa' | 'catalogo' | 'inventario' | 'armario' | 'diario' | 'ajuda';
 
 interface GameShellProps {
-  user: User | null;
+  playerId: string;
   playerName: string;
+  isNeonSession: boolean;
   initialSave: GameSaveData;
   onReplaySplash: () => void;
   onSignOut: () => Promise<void>;
@@ -58,8 +59,9 @@ interface GameShellProps {
 const HOUSE_CUP_MAX = 300;
 
 export function GameShell({
-  user,
+  playerId,
   playerName,
+  isNeonSession,
   initialSave,
   onReplaySplash,
   onSignOut,
@@ -87,16 +89,28 @@ export function GameShell({
   const currentRoom = ROOMS[save.currentRoom];
   const houseMeta = getHouseById(save.house);
 
-  // Debounced cloud + local persistence
+  // Debounced Neon PostgreSQL + localStorage persistence
+  const flushSave = useCallback(
+    (next: GameSaveData) => {
+      writeLocalGameSave(playerId, next);
+      if (isNeonSession) {
+        void saveGameToNeon(next).catch((err) => {
+          console.error('Erro ao salvar no Neon:', err);
+        });
+      }
+    },
+    [isNeonSession, playerId],
+  );
+
   const persistSave = useCallback(
     (next: GameSaveData) => {
       setSave(next);
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        void saveGameState(user, next);
+        flushSave(next);
       }, 650);
     },
-    [user],
+    [flushSave],
   );
 
   useEffect(() => {
@@ -145,7 +159,7 @@ export function GameShell({
           cupPoints: Math.min(HOUSE_CUP_MAX, prev.cupPoints + quest.rewardCup),
           completedQuests: [...prev.completedQuests, questId],
         };
-        void saveGameState(user, next);
+        flushSave(next);
         soundEngine.playSpell();
         showToast(
           customMsg ??
@@ -154,7 +168,7 @@ export function GameShell({
         return next;
       });
     },
-    [showToast, user],
+    [flushSave, showToast],
   );
 
   // Teleport between 3D rooms
@@ -309,12 +323,12 @@ export function GameShell({
         };
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = window.setTimeout(() => {
-          void saveGameState(user, next);
+          flushSave(next);
         }, 500);
         return next;
       });
     },
-    [user],
+    [flushSave],
   );
 
   const handleRotateSelected = () => {
@@ -358,12 +372,31 @@ export function GameShell({
     soundEngine.setEnabled(next);
   };
 
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
   const toggleFullscreen = async () => {
     try {
+      const orientation = screen.orientation as
+        | {lock?: (mode: string) => Promise<void>; unlock?: () => void}
+        | undefined;
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
         setIsFullscreen(true);
+        try {
+          await orientation?.lock?.('landscape');
+        } catch {
+          // Orientation lock is unsupported on desktop browsers
+        }
       } else {
+        try {
+          orientation?.unlock?.();
+        } catch {
+          // Ignore unlock failure
+        }
         await document.exitFullscreen();
         setIsFullscreen(false);
       }
@@ -721,8 +754,8 @@ export function GameShell({
       )}
 
       {/* Bottom Chat & Action Dock */}
-      <footer className="absolute bottom-0 inset-x-0 z-20 px-3 py-2 bg-[#0D1733]/94 border-t border-[#3D5EA0]/45 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
-        <form onSubmit={handleChatSubmit} className="flex items-center gap-1.5 flex-1 min-w-[180px] max-w-sm">
+      <footer className="absolute bottom-0 inset-x-0 z-20 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-[#0D1733]/94 border-t border-[#3D5EA0]/45 flex flex-nowrap items-center justify-between gap-2">
+        <form onSubmit={handleChatSubmit} className="flex items-center gap-1.5 flex-1 min-w-[140px] max-w-xs sm:max-w-sm">
           <input
             type="text"
             maxLength={100}
